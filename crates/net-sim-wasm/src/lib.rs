@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 
 use net_sim_core::{
-    CableConfig, CapturedPacket, EdgeAnimationEvent, Endpoint, FirewallAction, FirewallProtocol,
-    FirewallRule, NetworkWorld, PingReply, RouteEntry,
+    CableConfig, CapturedPacket, DroppedPacketEvent, EdgeAnimationEvent, Endpoint, FirewallAction,
+    FirewallProtocol, FirewallRule, NetworkWorld, PingReply, RouteEntry,
 };
 use serde::{Deserialize, Serialize};
 use wasm_bindgen::prelude::*;
@@ -87,6 +87,7 @@ pub struct CableStatsDto {
 pub struct SimulationBatchDto {
     pub now_ms: u64,
     pub animations: Vec<EdgeAnimationEvent>,
+    pub dropped: Vec<DroppedPacketEvent>,
     pub packets: Vec<CapturedPacket>,
     pub hosts: BTreeMap<String, HostStateDto>,
     pub switches: BTreeMap<String, SwitchStateDto>,
@@ -419,6 +420,7 @@ impl WasmSimulator {
 
     pub fn drain_events(&mut self) -> Result<JsValue, JsValue> {
         let animations = self.world.drain_animation_events();
+        let dropped = self.world.drain_dropped_events();
         let packets = self.world.drain_packets();
 
         let hosts = self
@@ -550,6 +552,7 @@ impl WasmSimulator {
         let batch = SimulationBatchDto {
             now_ms: self.world.now_ms,
             animations,
+            dropped,
             packets,
             hosts,
             switches,

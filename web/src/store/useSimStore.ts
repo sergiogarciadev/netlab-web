@@ -27,6 +27,7 @@ import type {
 import type { SnapshotEdge, SnapshotNode, TopologySnapshot } from '../labs/starterLabs';
 import {
   buildFirewallDropCallout,
+  buildPacketLostCallout,
   explainPacketForNode,
   type NodeCalloutData,
 } from '../utils/callouts';
@@ -261,7 +262,12 @@ export const useSimStore = create<SimStore>((set, get) => ({
 
           let nextCallouts = state.nodeCallouts;
           let nextAwaiting = state.awaitingHopCallout;
-          if (state.awaitingHopCallout && ((batch.packets?.length ?? 0) > 0 || batch.firewalls)) {
+          if (
+            state.awaitingHopCallout &&
+            ((batch.packets?.length ?? 0) > 0 ||
+              (batch.dropped?.length ?? 0) > 0 ||
+              batch.firewalls)
+          ) {
             const countsBySource: Record<string, number> = {};
             for (const p of batch.packets ?? []) {
               countsBySource[p.from_node] = (countsBySource[p.from_node] ?? 0) + 1;
@@ -275,6 +281,9 @@ export const useSimStore = create<SimStore>((set, get) => ({
                 kind,
                 (countsBySource[p.from_node] ?? 0) > 1
               );
+            }
+            for (const d of batch.dropped ?? []) {
+              generated[d.from_node] = buildPacketLostCallout(d);
             }
             for (const [fwId, fw] of Object.entries(batch.firewalls ?? {})) {
               const prevDrops = state.firewalls[fwId]?.packets_dropped ?? 0;

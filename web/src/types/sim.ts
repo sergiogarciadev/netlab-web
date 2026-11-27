@@ -11,6 +11,15 @@ export interface EdgeAnimationEvent {
   size: number;
 }
 
+export interface DroppedPacketEvent {
+  cable_id: string;
+  from_node: string;
+  to_node: string;
+  protocol: string;
+  reason: string;
+  timestamp_ms: number;
+}
+
 export interface PingReply {
   from: string;
   ident: number;
@@ -161,6 +170,7 @@ export interface CapturedPacket {
 export interface SimulationBatch {
   now_ms: number;
   animations: EdgeAnimationEvent[];
+  dropped: DroppedPacketEvent[];
   packets: CapturedPacket[];
   hosts: Record<string, HostState>;
   switches: Record<string, SwitchState>;

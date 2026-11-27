@@ -30,6 +30,16 @@ pub struct EdgeAnimationEvent {
     pub size: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DroppedPacketEvent {
+    pub cable_id: String,
+    pub from_node: String,
+    pub to_node: String,
+    pub protocol: String,
+    pub reason: String,
+    pub timestamp_ms: u64,
+}
+
 /// Top-level deterministic network simulation world.
 pub struct NetworkWorld {
     pub now_ms: u64,
@@ -43,6 +53,7 @@ pub struct NetworkWorld {
     next_mac_seq: u64,
     next_seed: u64,
     pub animation_events: Vec<EdgeAnimationEvent>,
+    pub dropped_events: Vec<DroppedPacketEvent>,
     pub packet_tap: PacketTap,
     pub plugin_registry: PluginRegistry,
 }
@@ -68,6 +79,7 @@ impl NetworkWorld {
             next_mac_seq: 1,
             next_seed: 0xdead_beef_cafe_babe,
             animation_events: Vec::new(),
+            dropped_events: Vec::new(),
             packet_tap: PacketTap::default(),
             plugin_registry,
         }
@@ -418,11 +430,13 @@ impl NetworkWorld {
     pub fn step_hop(&mut self, max_ms: u64) -> bool {
         let has_in_flight = self.cables.values().any(|c| c.in_flight_count() > 0);
         let start_anim_len = self.animation_events.len();
+        let start_drop_len = self.dropped_events.len();
 
         if !has_in_flight {
             self.tick_one_ms();
             self.now_ms += 1;
-            return self.animation_events.len() > start_anim_len;
+            return self.animation_events.len() > start_anim_len
+                || self.dropped_events.len() > start_drop_len;
         }
 
         let mut advanced = 0;
@@ -434,7 +448,10 @@ impl NetworkWorld {
             self.tick_one_ms();
             self.now_ms += 1;
             advanced += 1;
-            if self.animation_events.len() > start_anim_len || had_due {
+            if self.animation_events.len() > start_anim_len
+                || self.dropped_events.len() > start_drop_len
+                || had_due
+            {
                 return true;
             }
         }
@@ -501,7 +518,7 @@ impl NetworkWorld {
                         cable_id.clone(),
                         from_ep.node_id.clone(),
                         from_ep.port_id.clone(),
-                        to_ep.node_id,
+                        to_ep.node_id.clone(),
                         to_ep.port_id,
                         &frame,
                     );
@@ -516,6 +533,20 @@ impl NetworkWorld {
                             protocol,
                             size,
                         });
+                    } else {
+                        let reason = if !cable.config.up {
+                            "Link is DOWN".to_string()
+                        } else {
+                            format!("Packet loss ({}%)", cable.config.loss_percent)
+                        };
+                        self.dropped_events.push(DroppedPacketEvent {
+                            cable_id: cable_id.clone(),
+                            from_node: from_ep.node_id.clone(),
+                            to_node: to_ep.node_id.clone(),
+                            protocol,
+                            reason,
+                            timestamp_ms: now_ms,
+                        });
                     }
                 }
             }
@@ -524,6 +555,10 @@ impl NetworkWorld {
 
     pub fn drain_animation_events(&mut self) -> Vec<EdgeAnimationEvent> {
         std::mem::take(&mut self.animation_events)
+    }
+
+    pub fn drain_dropped_events(&mut self) -> Vec<DroppedPacketEvent> {
+        std::mem::take(&mut self.dropped_events)
     }
 
     pub fn drain_packets(&mut self) -> Vec<CapturedPacket> {

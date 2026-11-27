@@ -1,4 +1,4 @@
-import type { CapturedPacket, FirewallState } from '../types/sim';
+import type { CapturedPacket, DroppedPacketEvent, FirewallState } from '../types/sim';
 
 export interface NodeCalloutData {
   nodeId: string;
@@ -333,6 +333,16 @@ export function buildFirewallDropCallout(fw: FirewallState): NodeCalloutData {
     protocol: 'FIREWALL',
     title: 'Firewall Blocked',
     message: latest.replace(/^\[\d+ms\]\s*/, ''),
+    tone: 'danger',
+  };
+}
+
+export function buildPacketLostCallout(drop: DroppedPacketEvent): NodeCalloutData {
+  return {
+    nodeId: drop.from_node,
+    protocol: drop.protocol,
+    title: 'Packet Lost!',
+    message: `${drop.protocol} packet was lost on link ${drop.cable_id} (${drop.reason})!`,
     tone: 'danger',
   };
 }

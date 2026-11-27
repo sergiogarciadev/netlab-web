@@ -20,4 +20,4 @@ pub use plugin::{
 };
 pub use router::{RouteEntry, RouterInterface, VirtualRouter};
 pub use switch::{MacAddr, VirtualSwitch};
-pub use world::{EdgeAnimationEvent, NetworkWorld, NodeKind};
+pub use world::{DroppedPacketEvent, EdgeAnimationEvent, NetworkWorld, NodeKind};

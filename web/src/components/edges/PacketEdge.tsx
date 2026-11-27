@@ -28,7 +28,10 @@ export function PacketEdge({
 }: EdgeProps) {
   const edgeData = data as NetEdgeData | undefined;
   const isUp = edgeData?.params?.up ?? true;
+  const latency = edgeData?.params?.latency_ms ?? 5;
+  const jitter = edgeData?.params?.jitter_ms ?? 0;
   const loss = edgeData?.params?.loss_percent ?? 0;
+  const selectEdge = useSimStore((s) => s.selectEdge);
 
   const [edgePath, labelX, labelY] = getBezierPath({
     sourceX,
@@ -126,21 +129,30 @@ export function PacketEdge({
         />
       ))}
       <EdgeLabelRenderer>
-        <div
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            selectEdge(id);
+          }}
           style={{
             position: 'absolute',
             transform: `translate(-50%, -50%) translate(${labelX}px,${labelY}px)`,
             pointerEvents: 'all',
           }}
-          className={`rounded border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
+          className={`cursor-pointer rounded border px-1.5 py-0.5 font-mono text-[9px] transition-colors ${
             selected
               ? 'border-sky-400 bg-slate-900 text-sky-300'
-              : 'border-slate-800 bg-slate-950/85 text-slate-400'
+              : 'border-slate-800 bg-slate-950/90 text-slate-400 hover:border-slate-600 hover:text-slate-200'
           }`}
         >
-          {edgeData ? `${edgeData.portA} ↔ ${edgeData.portB}` : id}
+          <span>{edgeData ? `${edgeData.portA} ↔ ${edgeData.portB}` : id}</span>
+          <span className="ml-1 text-slate-500">
+            · {latency}ms{jitter > 0 ? `±${jitter}` : ''}
+            {loss > 0 ? ` · ${loss}%` : ''}
+          </span>
           {!isUp && <span className="ml-1 text-red-400">DOWN</span>}
-        </div>
+        </button>
       </EdgeLabelRenderer>
     </>
   );

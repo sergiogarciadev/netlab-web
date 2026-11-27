@@ -1,7 +1,111 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Send, Cable, X, Puzzle, Terminal, Sliders, Plus } from 'lucide-react';
 import { useSimStore } from '../store/useSimStore';
-import type { ConfigFieldSchema, PluginMetadata } from '../types/sim';
+import type { ConfigFieldSchema, LinkParams, PluginMetadata } from '../types/sim';
+
+function LinkParamsEditor({
+  cableId,
+  params,
+  onChange,
+}: {
+  cableId: string;
+  params: LinkParams;
+  onChange: (next: LinkParams) => void;
+}) {
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between">
+        <span className="text-xs text-slate-300">Link State ({cableId})</span>
+        <button
+          onClick={() => onChange({ ...params, up: !params.up })}
+          className={`rounded-full px-3 py-0.5 text-[11px] font-medium ${
+            params.up
+              ? 'bg-emerald-500/20 text-emerald-300'
+              : 'bg-red-500/20 text-red-300'
+          }`}
+        >
+          {params.up ? 'UP' : 'DOWN'}
+        </button>
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Latency (ms)</span>
+          <input
+            type="number"
+            min={0}
+            max={2000}
+            value={params.latency_ms}
+            onChange={(e) =>
+              onChange({ ...params, latency_ms: Math.max(0, Number(e.target.value) || 0) })
+            }
+            className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-right font-mono text-[11px] text-slate-100"
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={500}
+          value={Math.min(500, params.latency_ms)}
+          onChange={(e) => onChange({ ...params, latency_ms: Number(e.target.value) })}
+          className="w-full accent-sky-400"
+        />
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Jitter (ms)</span>
+          <input
+            type="number"
+            min={0}
+            max={1000}
+            value={params.jitter_ms}
+            onChange={(e) =>
+              onChange({ ...params, jitter_ms: Math.max(0, Number(e.target.value) || 0) })
+            }
+            className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-right font-mono text-[11px] text-slate-100"
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={200}
+          value={Math.min(200, params.jitter_ms)}
+          onChange={(e) => onChange({ ...params, jitter_ms: Number(e.target.value) })}
+          className="w-full accent-sky-400"
+        />
+      </div>
+
+      <div>
+        <div className="mb-1 flex items-center justify-between text-xs">
+          <span className="text-slate-400">Packet Loss (%)</span>
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={params.loss_percent}
+            onChange={(e) =>
+              onChange({
+                ...params,
+                loss_percent: Math.min(100, Math.max(0, Number(e.target.value) || 0)),
+              })
+            }
+            className="w-16 rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-right font-mono text-[11px] text-slate-100"
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          step={1}
+          value={params.loss_percent}
+          onChange={(e) => onChange({ ...params, loss_percent: Number(e.target.value) })}
+          className="w-full accent-amber-400"
+        />
+      </div>
+    </div>
+  );
+}
 
 type HostTab = 'interfaces' | 'plugins' | 'console';
 
@@ -894,6 +998,41 @@ export function InspectorPanel() {
               )}
             </div>
           )}
+
+          {/* Connected Links (Latency / Jitter / Packet Loss) */}
+          {(() => {
+            const connected = edges.filter(
+              (e) => e.source === selectedNode.id || e.target === selectedNode.id
+            );
+            if (connected.length === 0) return null;
+            return (
+              <div className="space-y-3 border-t border-slate-800 pt-3">
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Connected Links ({connected.length})
+                </div>
+                {connected.map((edge) => (
+                  <div
+                    key={edge.id}
+                    className="space-y-2 rounded-lg border border-slate-800 bg-slate-950 p-2.5"
+                  >
+                    <div className="flex items-center justify-between font-mono text-[10px] text-slate-400">
+                      <span className="font-semibold text-sky-400">{edge.id}</span>
+                      <span>
+                        {edge.source}:{edge.data?.portA} ↔ {edge.target}:{edge.data?.portB}
+                      </span>
+                    </div>
+                    {edge.data && (
+                      <LinkParamsEditor
+                        cableId={edge.id}
+                        params={edge.data.params}
+                        onChange={(next) => updateLinkParams(edge.id, next)}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -928,91 +1067,11 @@ export function InspectorPanel() {
           </div>
 
           <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-300">Link State</span>
-              <button
-                onClick={() =>
-                  updateLinkParams(selectedEdge.id, {
-                    ...selectedEdge.data!.params,
-                    up: !selectedEdge.data!.params.up,
-                  })
-                }
-                className={`rounded-full px-3 py-1 text-xs font-medium ${
-                  selectedEdge.data.params.up
-                    ? 'bg-emerald-500/20 text-emerald-300'
-                    : 'bg-red-500/20 text-red-300'
-                }`}
-              >
-                {selectedEdge.data.params.up ? 'UP' : 'DOWN'}
-              </button>
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-slate-400">Latency</span>
-                <span className="font-mono text-slate-200">
-                  {selectedEdge.data.params.latency_ms} ms
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={500}
-                value={selectedEdge.data.params.latency_ms}
-                onChange={(e) =>
-                  updateLinkParams(selectedEdge.id, {
-                    ...selectedEdge.data!.params,
-                    latency_ms: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-sky-400"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-slate-400">Jitter</span>
-                <span className="font-mono text-slate-200">
-                  {selectedEdge.data.params.jitter_ms} ms
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={200}
-                value={selectedEdge.data.params.jitter_ms}
-                onChange={(e) =>
-                  updateLinkParams(selectedEdge.id, {
-                    ...selectedEdge.data!.params,
-                    jitter_ms: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-sky-400"
-              />
-            </div>
-
-            <div>
-              <div className="mb-1 flex justify-between text-xs">
-                <span className="text-slate-400">Packet Loss</span>
-                <span className="font-mono text-slate-200">
-                  {selectedEdge.data.params.loss_percent}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={1}
-                value={selectedEdge.data.params.loss_percent}
-                onChange={(e) =>
-                  updateLinkParams(selectedEdge.id, {
-                    ...selectedEdge.data!.params,
-                    loss_percent: Number(e.target.value),
-                  })
-                }
-                className="w-full accent-amber-400"
-              />
-            </div>
+            <LinkParamsEditor
+              cableId={selectedEdge.id}
+              params={selectedEdge.data.params}
+              onChange={(next) => updateLinkParams(selectedEdge.id, next)}
+            />
 
             {cables[selectedEdge.id] && (
               <div className="rounded-lg border border-slate-800 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-400">
