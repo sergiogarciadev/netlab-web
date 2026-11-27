@@ -252,6 +252,7 @@ export type WorkerResponse =
   | { type: 'READY' }
   | { type: 'PLUGIN_CATALOG'; plugins: PluginMetadata[] }
   | { type: 'BATCH'; batch: SimulationBatch }
+  | { type: 'HOP_WAITING' }
   | { type: 'PCAP_DATA'; bytes: Uint8Array }
   | { type: 'CONSOLE_OUTPUT'; host_id: string; line: string; output: string }
   | { type: 'ERROR'; error: string };

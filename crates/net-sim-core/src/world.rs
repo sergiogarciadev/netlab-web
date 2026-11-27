@@ -414,9 +414,17 @@ impl NetworkWorld {
     }
 
     /// Advance the simulation until the next packet hop (cable delivery or host transmission),
-    /// up to `max_ms` ticks. Returns the number of milliseconds advanced.
-    pub fn step_hop(&mut self, max_ms: u64) -> u64 {
+    /// up to `max_ms` ticks. Returns `true` if a hop occurred, or `false` if idle.
+    pub fn step_hop(&mut self, max_ms: u64) -> bool {
+        let has_in_flight = self.cables.values().any(|c| c.in_flight_count() > 0);
         let start_anim_len = self.animation_events.len();
+
+        if !has_in_flight {
+            self.tick_one_ms();
+            self.now_ms += 1;
+            return self.animation_events.len() > start_anim_len;
+        }
+
         let mut advanced = 0;
         while advanced < max_ms {
             let had_due = self
@@ -427,10 +435,10 @@ impl NetworkWorld {
             self.now_ms += 1;
             advanced += 1;
             if self.animation_events.len() > start_anim_len || had_due {
-                break;
+                return true;
             }
         }
-        advanced
+        false
     }
 
     fn tick_one_ms(&mut self) {

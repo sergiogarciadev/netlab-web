@@ -75,6 +75,7 @@ interface SimStore {
   consoleHistory: Record<string, string[]>;
   nodeCallouts: Record<string, NodeCalloutData>;
   awaitingHopCallout: boolean;
+  waitingForPacket: boolean;
 
   nextNodeSeq: Record<NodeKind, number>;
   nextCableSeq: number;
@@ -183,6 +184,7 @@ export const useSimStore = create<SimStore>((set, get) => ({
   consoleHistory: {},
   nodeCallouts: {},
   awaitingHopCallout: false,
+  waitingForPacket: false,
 
   nextNodeSeq: { host: 1, switch: 1, router: 1, firewall: 1 },
   nextCableSeq: 1,
@@ -198,6 +200,8 @@ export const useSimStore = create<SimStore>((set, get) => ({
       const msg = event.data;
       if (msg.type === 'READY') {
         set({ ready: true });
+      } else if (msg.type === 'HOP_WAITING') {
+        set({ waitingForPacket: true, awaitingHopCallout: false });
       } else if (msg.type === 'PLUGIN_CATALOG') {
         set({ pluginCatalog: msg.plugins });
       } else if (msg.type === 'CONSOLE_OUTPUT') {
@@ -306,12 +310,24 @@ export const useSimStore = create<SimStore>((set, get) => ({
 
   postCommand: (cmd) => {
     const w = get().worker;
-    if (w) w.postMessage(cmd);
+    if (!w) return;
+    w.postMessage(cmd);
+    if (
+      get().waitingForPacket &&
+      (cmd.type === 'SEND_PING' ||
+        cmd.type === 'RUN_PLUGIN_COMMAND' ||
+        cmd.type === 'EXEC_CONSOLE' ||
+        cmd.type === 'ATTACH_PLUGIN')
+    ) {
+      set({ waitingForPacket: false, awaitingHopCallout: true, nodeCallouts: {} });
+      w.postMessage({ type: 'STEP_HOP' } satisfies WorkerCommand);
+    }
   },
 
   setPlaying: (playing) => {
     set((state) => ({
       playing,
+      waitingForPacket: playing ? false : state.waitingForPacket,
       nodeCallouts: playing ? {} : state.nodeCallouts,
       awaitingHopCallout: playing ? false : state.awaitingHopCallout,
     }));
@@ -324,11 +340,15 @@ export const useSimStore = create<SimStore>((set, get) => ({
   },
 
   stepOnce: (deltaMs = 10) => {
-    set({ nodeCallouts: {}, awaitingHopCallout: false });
+    set({ nodeCallouts: {}, awaitingHopCallout: false, waitingForPacket: false });
     get().postCommand({ type: 'STEP', delta_ms: deltaMs });
   },
 
   stepHop: () => {
+    if (get().waitingForPacket) {
+      set({ waitingForPacket: false });
+      return;
+    }
     set({ nodeCallouts: {}, awaitingHopCallout: true });
     get().postCommand({ type: 'STEP_HOP' });
   },

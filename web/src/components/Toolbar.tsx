@@ -18,6 +18,7 @@ const SPEED_OPTIONS = [0.1, 0.25, 0.5, 1, 2, 5, 10];
 export function Toolbar() {
   const ready = useSimStore((s) => s.ready);
   const playing = useSimStore((s) => s.playing);
+  const waitingForPacket = useSimStore((s) => s.waitingForPacket);
   const speed = useSimStore((s) => s.speed);
   const nowMs = useSimStore((s) => s.nowMs);
   const setPlaying = useSimStore((s) => s.setPlaying);
@@ -149,10 +150,14 @@ export function Toolbar() {
           }}
           disabled={!ready}
           title="Advance 1 Hop (H)"
-          className="flex items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1.5 text-xs font-medium text-sky-300 transition-colors hover:bg-sky-500/25 disabled:opacity-40"
+          className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 ${
+            waitingForPacket
+              ? 'animate-pulse border-amber-400/60 bg-amber-500/20 text-amber-300 hover:bg-amber-500/30'
+              : 'border-sky-500/40 bg-sky-500/15 text-sky-300 hover:bg-sky-500/25'
+          }`}
         >
           <SkipForward className="h-3.5 w-3.5" />
-          Next Hop
+          {waitingForPacket ? 'Waiting for Packet...' : 'Next Hop'}
         </button>
 
         <button

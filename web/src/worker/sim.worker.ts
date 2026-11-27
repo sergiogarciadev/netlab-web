@@ -72,10 +72,14 @@ self.onmessage = async (event: MessageEvent<WorkerCommand>) => {
         sim.tick(cmd.delta_ms);
         flushBatch();
         break;
-      case 'STEP_HOP':
-        sim.step_hop();
+      case 'STEP_HOP': {
+        const stepped = sim.step_hop();
         flushBatch();
+        if (!stepped) {
+          post({ type: 'HOP_WAITING' });
+        }
         break;
+      }
       case 'ADD_NODE':
         sim.add_node(cmd.id, cmd.kind, cmd.name);
         flushBatch();
