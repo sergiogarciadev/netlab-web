@@ -92,7 +92,12 @@ export function PacketInspector() {
   const [filterText, setFilterText] = useState('');
   const [scopeSelected, setScopeSelected] = useState(true);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
-  const [expandedLayers, setExpandedLayers] = useState<Record<number, boolean>>({ 0: true, 1: true, 2: true });
+  const [expandedLayers, setExpandedLayers] = useState<Record<number, boolean>>({
+    0: true,
+    1: true,
+    2: true,
+    3: true,
+  });
   const { size: drawerHeight, resizing, onPointerDown } = usePanelResize({
     initialSize: 256,
     minSize: 140,

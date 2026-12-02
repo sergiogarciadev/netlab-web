@@ -320,14 +320,46 @@ pub fn dissect_ethernet_frame(raw: &[u8]) -> PacketSummary {
                     ("Window".into(), tcp.window_size.to_string()),
                 ],
             });
-            if !payload_slice.is_empty() && (tcp.source_port == 80 || tcp.destination_port == 80 || tcp.source_port == 8080 || tcp.destination_port == 8080) {
-                let text = String::from_utf8_lossy(&payload_slice[..payload_slice.len().min(120)]);
-                if text.starts_with("GET ") || text.starts_with("POST ") || text.starts_with("HTTP/") {
+            if !payload_slice.is_empty()
+                && (tcp.source_port == 80
+                    || tcp.destination_port == 80
+                    || tcp.source_port == 8080
+                    || tcp.destination_port == 8080)
+            {
+                let text = String::from_utf8_lossy(payload_slice);
+                if text.starts_with("GET ")
+                    || text.starts_with("POST ")
+                    || text.starts_with("PUT ")
+                    || text.starts_with("DELETE ")
+                    || text.starts_with("HTTP/")
+                {
                     protocol = "HTTP".into();
                     if let Some(first_line) = text.lines().next() {
-                        info = first_line.to_string();
+                        info = first_line.trim().to_string();
                     }
+                    layers.push(dissect_http_layer(&text));
                 }
+            } else if !payload_slice.is_empty()
+                && (tcp.source_port == 2121 || tcp.destination_port == 2121)
+            {
+                protocol = "FILE".into();
+                let text = String::from_utf8_lossy(payload_slice);
+                if let Some(first_line) = text.lines().next() {
+                    info = format!("FTP-Lite: {}", first_line.trim());
+                }
+                layers.push(dissect_file_layer(&text));
+            } else if !payload_slice.is_empty()
+                && (tcp.source_port == 25
+                    || tcp.destination_port == 25
+                    || tcp.source_port == 110
+                    || tcp.destination_port == 110)
+            {
+                let is_smtp = tcp.source_port == 25 || tcp.destination_port == 25;
+                protocol = if is_smtp { "SMTP".into() } else { "POP3".into() };
+                let text = String::from_utf8_lossy(payload_slice);
+                let (mail_info, mail_layer) = dissect_mail_layer(is_smtp, &text);
+                info = mail_info;
+                layers.push(mail_layer);
             }
         }
         Some(TransportHeader::Udp(udp)) => {
@@ -340,15 +372,6 @@ pub fn dissect_ethernet_frame(raw: &[u8]) -> PacketSummary {
                 udp.destination_port,
                 payload_slice.len()
             );
-            if udp.source_port == 53 || udp.destination_port == 53 {
-                protocol = "DNS".into();
-                info = format!("DNS {} -> {} ({} bytes)", udp.source_port, udp.destination_port, payload_slice.len());
-            } else if (udp.source_port == 67 && udp.destination_port == 68)
-                || (udp.source_port == 68 && udp.destination_port == 67)
-            {
-                protocol = "DHCP".into();
-                info = format!("DHCP {} -> {} ({} bytes)", udp.source_port, udp.destination_port, payload_slice.len());
-            }
             layers.push(ProtocolLayer {
                 name: format!(
                     "User Datagram Protocol, Src Port: {}, Dst Port: {}",
@@ -360,11 +383,44 @@ pub fn dissect_ethernet_frame(raw: &[u8]) -> PacketSummary {
                     ("Length".into(), udp.length.to_string()),
                 ],
             });
+            if udp.source_port == 53 || udp.destination_port == 53 {
+                protocol = "DNS".into();
+                if let Some((dns_info, dns_layer)) = dissect_dns_layer(payload_slice) {
+                    info = dns_info;
+                    layers.push(dns_layer);
+                } else {
+                    info = format!(
+                        "DNS {} -> {} ({} bytes)",
+                        udp.source_port,
+                        udp.destination_port,
+                        payload_slice.len()
+                    );
+                }
+            } else if (udp.source_port == 67 && udp.destination_port == 68)
+                || (udp.source_port == 68 && udp.destination_port == 67)
+            {
+                protocol = "DHCP".into();
+                if let Some((dhcp_info, dhcp_layer)) = dissect_dhcp_layer(payload_slice) {
+                    info = dhcp_info;
+                    layers.push(dhcp_layer);
+                } else {
+                    info = format!(
+                        "DHCP {} -> {} ({} bytes)",
+                        udp.source_port,
+                        udp.destination_port,
+                        payload_slice.len()
+                    );
+                }
+            }
         }
         _ => {}
     }
 
-    if !payload_slice.is_empty() {
+    let has_app_layer = matches!(
+        protocol.as_str(),
+        "HTTP" | "DNS" | "DHCP" | "FILE" | "SMTP" | "POP3"
+    );
+    if !payload_slice.is_empty() && !has_app_layer {
         let preview = String::from_utf8_lossy(&payload_slice[..payload_slice.len().min(80)]);
         layers.push(ProtocolLayer {
             name: format!("Application Payload ({} bytes)", payload_slice.len()),
@@ -384,4 +440,314 @@ pub fn dissect_ethernet_frame(raw: &[u8]) -> PacketSummary {
         info,
         layers,
     }
+}
+
+fn dissect_dhcp_layer(data: &[u8]) -> Option<(String, ProtocolLayer)> {
+    if data.len() < 240 || data[236..240] != [99, 130, 83, 99] {
+        return None;
+    }
+    let op = match data[0] {
+        1 => "Boot Request (1)",
+        2 => "Boot Reply (2)",
+        _ => "Unknown",
+    };
+    let xid = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+    let flags = u16::from_be_bytes([data[10], data[11]]);
+    let ciaddr = Ipv4Addr::new(data[12], data[13], data[14], data[15]);
+    let yiaddr = Ipv4Addr::new(data[16], data[17], data[18], data[19]);
+    let siaddr = Ipv4Addr::new(data[20], data[21], data[22], data[23]);
+    let chaddr = format!(
+        "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
+        data[28], data[29], data[30], data[31], data[32], data[33]
+    );
+
+    let mut fields = vec![
+        ("Message Type (Bootp)".into(), op.into()),
+        ("Transaction ID".into(), format!("0x{xid:08x}")),
+        (
+            "Bootp Flags".into(),
+            if (flags & 0x8000) != 0 {
+                format!("0x{flags:04x} (Broadcast)")
+            } else {
+                format!("0x{flags:04x} (Unicast)")
+            },
+        ),
+        ("Client IP (ciaddr)".into(), ciaddr.to_string()),
+        ("Your IP (yiaddr)".into(), yiaddr.to_string()),
+        ("Next Server IP (siaddr)".into(), siaddr.to_string()),
+        ("Client MAC (chaddr)".into(), chaddr),
+    ];
+
+    let mut dhcp_msg_name = String::from("DHCP");
+    let mut i = 240;
+    while i < data.len() {
+        let opt = data[i];
+        if opt == 255 {
+            break;
+        }
+        if opt == 0 {
+            i += 1;
+            continue;
+        }
+        if i + 1 >= data.len() {
+            break;
+        }
+        let len = data[i + 1] as usize;
+        if i + 2 + len > data.len() {
+            break;
+        }
+        let val = &data[i + 2..i + 2 + len];
+        match opt {
+            53 if len >= 1 => {
+                let name = match val[0] {
+                    1 => "Discover (1)",
+                    2 => "Offer (2)",
+                    3 => "Request (3)",
+                    4 => "Decline (4)",
+                    5 => "ACK (5)",
+                    6 => "NAK (6)",
+                    7 => "Release (7)",
+                    8 => "Inform (8)",
+                    _ => "Unknown",
+                };
+                dhcp_msg_name = format!("DHCP {}", name.split(' ').next().unwrap_or(""));
+                fields.push(("Option 53 (DHCP Message Type)".into(), name.into()));
+            }
+            1 if len == 4 => {
+                let mask = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                fields.push(("Option 1 (Subnet Mask)".into(), mask.to_string()));
+            }
+            3 if len >= 4 => {
+                let gw = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                fields.push(("Option 3 (Router)".into(), gw.to_string()));
+            }
+            6 if len >= 4 => {
+                let dns = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                fields.push(("Option 6 (DNS Server)".into(), dns.to_string()));
+            }
+            50 if len == 4 => {
+                let req = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                fields.push(("Option 50 (Requested IP)".into(), req.to_string()));
+            }
+            51 if len == 4 => {
+                let lease = u32::from_be_bytes([val[0], val[1], val[2], val[3]]);
+                fields.push(("Option 51 (Lease Time)".into(), format!("{lease}s")));
+            }
+            54 if len == 4 => {
+                let sid = Ipv4Addr::new(val[0], val[1], val[2], val[3]);
+                fields.push(("Option 54 (Server ID)".into(), sid.to_string()));
+            }
+            55 => {
+                let list = val.iter().map(|b| b.to_string()).collect::<Vec<_>>().join(", ");
+                fields.push(("Option 55 (Param Request List)".into(), list));
+            }
+            _ => {
+                fields.push((format!("Option {opt}"), format!("{len} bytes")));
+            }
+        }
+        i += 2 + len;
+    }
+
+    let info = if !yiaddr.is_unspecified() {
+        format!("{dhcp_msg_name} - Your IP {yiaddr} (xid=0x{xid:08x})")
+    } else {
+        format!("{dhcp_msg_name} (xid=0x{xid:08x})")
+    };
+
+    Some((
+        info,
+        ProtocolLayer {
+            name: format!("Dynamic Host Configuration Protocol ({dhcp_msg_name})"),
+            fields,
+        },
+    ))
+}
+
+fn dissect_dns_layer(data: &[u8]) -> Option<(String, ProtocolLayer)> {
+    if data.len() < 12 {
+        return None;
+    }
+    let txid = u16::from_be_bytes([data[0], data[1]]);
+    let flags = u16::from_be_bytes([data[2], data[3]]);
+    let is_response = (flags & 0x8000) != 0;
+    let rcode = flags & 0x000f;
+    let qdcount = u16::from_be_bytes([data[4], data[5]]);
+    let ancount = u16::from_be_bytes([data[6], data[7]]);
+
+    let mut idx = 12;
+    let mut labels = Vec::new();
+    while idx < data.len() {
+        let len = data[idx] as usize;
+        idx += 1;
+        if len == 0 {
+            break;
+        }
+        if idx + len > data.len() {
+            break;
+        }
+        labels.push(String::from_utf8_lossy(&data[idx..idx + len]).to_string());
+        idx += len;
+    }
+    let qname = if labels.is_empty() {
+        "<root>".to_string()
+    } else {
+        labels.join(".")
+    };
+    let qtype = if idx + 2 <= data.len() {
+        match u16::from_be_bytes([data[idx], data[idx + 1]]) {
+            1 => "A",
+            5 => "CNAME",
+            28 => "AAAA",
+            other => {
+                let _ = other;
+                "OTHER"
+            }
+        }
+    } else {
+        "A"
+    };
+
+    let mut fields = vec![
+        ("Transaction ID".into(), format!("0x{txid:04x}")),
+        (
+            "Type".into(),
+            if is_response {
+                "Response (1)".into()
+            } else {
+                "Query (0)".into()
+            },
+        ),
+        (
+            "Reply Code".into(),
+            match rcode {
+                0 => "No error (0)".into(),
+                3 => "Non-existent domain / NXDOMAIN (3)".into(),
+                other => format!("RCODE {other}"),
+            },
+        ),
+        ("Questions".into(), qdcount.to_string()),
+        ("Answers".into(), ancount.to_string()),
+        ("Query Name".into(), qname.clone()),
+        ("Query Type".into(), qtype.into()),
+    ];
+
+    let mut answer_ip = None;
+    if is_response && ancount > 0 && data.len() >= 16 {
+        let len = data.len();
+        let ip = Ipv4Addr::new(data[len - 4], data[len - 3], data[len - 2], data[len - 1]);
+        answer_ip = Some(ip);
+        fields.push(("Answer Address".into(), ip.to_string()));
+    }
+
+    let info = if is_response {
+        match answer_ip {
+            Some(ip) => format!("Standard query response {qtype} {qname} -> {ip}"),
+            None => format!("Standard query response {qtype} {qname} (NXDOMAIN)"),
+        }
+    } else {
+        format!("Standard query {qtype} {qname}")
+    };
+
+    Some((
+        info,
+        ProtocolLayer {
+            name: format!(
+                "Domain Name System ({})",
+                if is_response { "response" } else { "query" }
+            ),
+            fields,
+        },
+    ))
+}
+
+fn dissect_http_layer(text: &str) -> ProtocolLayer {
+    let mut parts = text.splitn(2, "\r\n\r\n");
+    let head = parts.next().unwrap_or(text);
+    let body = parts.next().unwrap_or("");
+    let mut lines = head.lines();
+    let start_line = lines.next().unwrap_or("").trim().to_string();
+
+    let mut fields = vec![("Start Line".into(), start_line.clone())];
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            fields.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    if !body.is_empty() {
+        let preview = &body[..body.len().min(200)];
+        fields.push(("Body".into(), preview.to_string()));
+    }
+
+    ProtocolLayer {
+        name: format!("Hypertext Transfer Protocol ({start_line})"),
+        fields,
+    }
+}
+
+fn dissect_file_layer(text: &str) -> ProtocolLayer {
+    let mut lines = text.splitn(2, '\n');
+    let cmd_line = lines.next().unwrap_or("").trim().to_string();
+    let body = lines.next().unwrap_or("");
+    let mut fields = vec![("Command / Status".into(), cmd_line.clone())];
+    if !body.is_empty() {
+        fields.push((
+            "Payload".into(),
+            body[..body.len().min(200)].to_string(),
+        ));
+    }
+    ProtocolLayer {
+        name: format!("File Transfer (FTP-Lite: {cmd_line})"),
+        fields,
+    }
+}
+
+fn dissect_mail_layer(is_smtp: bool, text: &str) -> (String, ProtocolLayer) {
+    let trimmed = text.trim();
+    if is_smtp {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+            let from = val.get("from").and_then(|v| v.as_str()).unwrap_or("");
+            let to = val.get("to").and_then(|v| v.as_str()).unwrap_or("");
+            let subject = val.get("subject").and_then(|v| v.as_str()).unwrap_or("");
+            let body = val.get("body").and_then(|v| v.as_str()).unwrap_or("");
+            return (
+                format!("SMTP MAIL {from} -> {to} ({subject})"),
+                ProtocolLayer {
+                    name: "Simple Mail Transfer Protocol (SMTP-Lite)".into(),
+                    fields: vec![
+                        ("From".into(), from.into()),
+                        ("To".into(), to.into()),
+                        ("Subject".into(), subject.into()),
+                        ("Body".into(), body[..body.len().min(200)].into()),
+                    ],
+                },
+            );
+        }
+        return (
+            format!("SMTP: {trimmed}"),
+            ProtocolLayer {
+                name: "Simple Mail Transfer Protocol (SMTP-Lite)".into(),
+                fields: vec![("Response".into(), trimmed.into())],
+            },
+        );
+    }
+
+    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
+        return (
+            format!("POP3: {} message(s)", arr.len()),
+            ProtocolLayer {
+                name: "Post Office Protocol v3 (POP3-Lite)".into(),
+                fields: vec![
+                    ("Message Count".into(), arr.len().to_string()),
+                    ("Data".into(), trimmed[..trimmed.len().min(200)].into()),
+                ],
+            },
+        );
+    }
+    (
+        format!("POP3: RETR {trimmed}"),
+        ProtocolLayer {
+            name: "Post Office Protocol v3 (POP3-Lite)".into(),
+            fields: vec![("Mailbox".into(), trimmed.into())],
+        },
+    )
 }
