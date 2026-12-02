@@ -9,6 +9,7 @@ import {
   TerminalSquare,
 } from 'lucide-react';
 import { useSimStore } from '../store/useSimStore';
+import { usePanelResize } from '../hooks/usePanelResize';
 import type { CapturedPacket } from '../types/sim';
 
 const PROTO_BADGE: Record<string, string> = {
@@ -92,6 +93,12 @@ export function PacketInspector() {
   const [scopeSelected, setScopeSelected] = useState(true);
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [expandedLayers, setExpandedLayers] = useState<Record<number, boolean>>({ 0: true, 1: true, 2: true });
+  const { size: drawerHeight, resizing, onPointerDown } = usePanelResize({
+    initialSize: 256,
+    minSize: 140,
+    maxSize: 560,
+    direction: 'top-edge',
+  });
 
   const filtered = useMemo(() => {
     return packets.filter((pkt) => {
@@ -120,7 +127,16 @@ export function PacketInspector() {
   );
 
   return (
-    <section className="flex flex-col border-t border-slate-800 bg-slate-900/95">
+    <section className="relative flex flex-col border-t border-slate-800 bg-slate-900/95">
+      {open && (
+        <div
+          onPointerDown={onPointerDown}
+          title="Drag to resize Packet Inspector"
+          className={`absolute top-0 left-0 z-20 h-1.5 w-full cursor-row-resize transition-colors hover:bg-sky-500/60 ${
+            resizing ? 'bg-sky-400' : 'bg-transparent'
+          }`}
+        />
+      )}
       {/* Drawer Header */}
       <div className="flex h-9 items-center justify-between px-3">
         <div className="flex items-center gap-3">
@@ -182,7 +198,10 @@ export function PacketInspector() {
 
       {/* Drawer Body */}
       {open && (
-        <div className="grid h-64 grid-cols-12 border-t border-slate-800 bg-slate-950">
+        <div
+          style={{ height: drawerHeight }}
+          className="grid grid-cols-12 border-t border-slate-800 bg-slate-950"
+        >
           {/* Packet Table */}
           <div className="col-span-7 overflow-y-auto border-r border-slate-800 font-mono text-[11px]">
             <table className="w-full border-collapse text-left">

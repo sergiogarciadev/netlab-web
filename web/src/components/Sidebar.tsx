@@ -1,6 +1,7 @@
 import type { DragEvent } from 'react';
 import { Monitor, Network, Router, Shield, Plus } from 'lucide-react';
 import { useSimStore } from '../store/useSimStore';
+import { usePanelResize } from '../hooks/usePanelResize';
 import type { NodeKind } from '../types/sim';
 
 const PALETTE_ITEMS: Array<{
@@ -43,6 +44,12 @@ const PALETTE_ITEMS: Array<{
 export function Sidebar() {
   const addNode = useSimStore((s) => s.addNode);
   const ready = useSimStore((s) => s.ready);
+  const { size: width, resizing, onPointerDown } = usePanelResize({
+    initialSize: 224,
+    minSize: 176,
+    maxSize: 420,
+    direction: 'right-edge',
+  });
 
   const onDragStart = (e: DragEvent, kind: NodeKind) => {
     e.dataTransfer.setData('application/netlab-node', kind);
@@ -50,7 +57,17 @@ export function Sidebar() {
   };
 
   return (
-    <aside className="flex w-56 flex-col border-r border-slate-800 bg-slate-900/80 p-3">
+    <aside
+      style={{ width }}
+      className="relative flex shrink-0 flex-col border-r border-slate-800 bg-slate-900/80 p-3 overflow-y-auto"
+    >
+      <div
+        onPointerDown={onPointerDown}
+        title="Drag to resize sidebar"
+        className={`absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize transition-colors hover:bg-sky-500/60 ${
+          resizing ? 'bg-sky-400' : 'bg-transparent'
+        }`}
+      />
       <div className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
         Network Devices
       </div>

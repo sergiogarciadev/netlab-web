@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Trash2, Send, Cable, X, Puzzle, Terminal, Sliders, Plus } from 'lucide-react';
 import { useSimStore } from '../store/useSimStore';
+import { usePanelResize } from '../hooks/usePanelResize';
 import type { ConfigFieldSchema, LinkParams, PluginMetadata } from '../types/sim';
 
 function LinkParamsEditor({
@@ -271,6 +272,13 @@ export function InspectorPanel() {
     }
   }, [pluginCatalog, selectedPluginToAdd]);
 
+  const { size: width, resizing, onPointerDown } = usePanelResize({
+    initialSize: 384,
+    minSize: 280,
+    maxSize: 640,
+    direction: 'left-edge',
+  });
+
   if (!selectedNode && !selectedEdge) {
     return null;
   }
@@ -281,7 +289,17 @@ export function InspectorPanel() {
   }
 
   return (
-    <aside className="flex w-96 flex-col border-l border-slate-800 bg-slate-900/95 p-4 overflow-y-auto">
+    <aside
+      style={{ width }}
+      className="relative flex shrink-0 flex-col border-l border-slate-800 bg-slate-900/95 p-4 overflow-y-auto"
+    >
+      <div
+        onPointerDown={onPointerDown}
+        title="Drag to resize inspector"
+        className={`absolute top-0 left-0 z-20 h-full w-1.5 cursor-col-resize transition-colors hover:bg-sky-500/60 ${
+          resizing ? 'bg-sky-400' : 'bg-transparent'
+        }`}
+      />
       {selectedNode && (
         <div className="flex flex-col space-y-4">
           <div className="flex items-center justify-between gap-2 border-b border-slate-800 pb-3">
