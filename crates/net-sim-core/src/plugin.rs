@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use smoltcp::iface::{Interface, SocketSet};
 
+use crate::switch::MacAddr;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConfigFieldSchema {
     pub key: String,
@@ -31,6 +33,7 @@ pub struct PluginMetadata {
 
 pub struct PluginContext<'a> {
     pub host_id: &'a str,
+    pub mac: MacAddr,
     pub now_ms: u64,
     pub iface: &'a mut Interface,
     pub sockets: &'a mut SocketSet<'static>,
@@ -40,6 +43,7 @@ pub struct PluginContext<'a> {
     pub dns_cache: &'a mut BTreeMap<String, Ipv4Addr>,
     pub files: &'a mut BTreeMap<String, String>,
     pub console_logs: &'a mut Vec<String>,
+    pub raw_tx_frames: &'a mut Vec<Vec<u8>>,
 }
 
 pub trait AppPlugin: Send {

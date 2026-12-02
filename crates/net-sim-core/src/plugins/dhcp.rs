@@ -9,6 +9,8 @@ use smoltcp::wire::{IpAddress, IpCidr, IpEndpoint, Ipv4Address};
 use crate::plugin::{
     AppPlugin, ConfigFieldSchema, PluginActionSchema, PluginContext, PluginMetadata,
 };
+use crate::router::internet_checksum;
+use crate::switch::MacAddr;
 
 pub struct DhcpClientPlugin {
     handle: Option<SocketHandle>,
@@ -252,7 +254,8 @@ impl AppPlugin for DhcpServerPlugin {
             return;
         }
 
-        let mut pending_replies: Vec<Vec<u8>> = Vec::new();
+        let mut broadcast_replies: Vec<Vec<u8>> = Vec::new();
+        let mut unicast_replies: Vec<(MacAddr, Ipv4Addr, Vec<u8>)> = Vec::new();
         {
             let sock = ctx.sockets.get_mut::<udp::Socket>(h);
             while let Ok((data, _meta)) = sock.recv() {
@@ -264,7 +267,8 @@ impl AppPlugin for DhcpServerPlugin {
                     continue;
                 }
                 let xid = &data[4..8];
-                let chaddr = &data[28..34];
+                let flags = [data[10], data[11]];
+                let chaddr: MacAddr = data[28..34].try_into().unwrap();
                 let mac_str = format!(
                     "{:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
                     chaddr[0], chaddr[1], chaddr[2], chaddr[3], chaddr[4], chaddr[5]
@@ -305,14 +309,19 @@ impl AppPlugin for DhcpServerPlugin {
                     let pkt = build_dhcp_reply(
                         reply_type,
                         xid,
-                        chaddr,
+                        flags,
+                        &chaddr,
                         offered_ip,
                         server_ip,
                         self.prefix_len,
                         self.gateway,
                         self.dns_server,
                     );
-                    pending_replies.push(pkt);
+                    if (flags[0] & 0x80) != 0 {
+                        broadcast_replies.push(pkt);
+                    } else {
+                        unicast_replies.push((chaddr, offered_ip, pkt));
+                    }
                     if reply_type == 5 {
                         ctx.console_logs
                             .push(format!("[dhcp-server] ACK {offered_ip} -> {mac_str}"));
@@ -321,12 +330,25 @@ impl AppPlugin for DhcpServerPlugin {
             }
         }
 
-        if !pending_replies.is_empty() {
+        if !broadcast_replies.is_empty() {
             let sock = ctx.sockets.get_mut::<udp::Socket>(h);
             let dst = IpEndpoint::new(IpAddress::Ipv4(Ipv4Address::BROADCAST), 68);
-            for pkt in pending_replies {
+            for pkt in broadcast_replies {
                 let _ = sock.send_slice(&pkt, dst);
             }
+        }
+
+        for (dst_mac, dst_ip, dhcp_payload) in unicast_replies {
+            let frame = build_unicast_udp_frame(
+                ctx.mac,
+                dst_mac,
+                server_ip,
+                dst_ip,
+                67,
+                68,
+                &dhcp_payload,
+            );
+            ctx.raw_tx_frames.push(frame);
         }
     }
 
@@ -374,6 +396,7 @@ impl AppPlugin for DhcpServerPlugin {
 fn build_dhcp_reply(
     msg_type: u8,
     xid: &[u8],
+    flags: [u8; 2],
     chaddr: &[u8],
     yiaddr: Ipv4Addr,
     siaddr: Ipv4Addr,
@@ -386,7 +409,7 @@ fn build_dhcp_reply(
     pkt[1] = 1; // Ethernet
     pkt[2] = 6; // HLEN
     pkt[4..8].copy_from_slice(xid);
-    pkt[10] = 0x80; // Broadcast flag
+    pkt[10..12].copy_from_slice(&flags);
     pkt[16..20].copy_from_slice(&yiaddr.octets());
     pkt[20..24].copy_from_slice(&siaddr.octets());
     pkt[28..34].copy_from_slice(chaddr);
@@ -427,4 +450,57 @@ fn build_dhcp_reply(
     pkt[idx] = 255;
     pkt.truncate(idx + 1);
     pkt
+}
+
+fn build_unicast_udp_frame(
+    src_mac: MacAddr,
+    dst_mac: MacAddr,
+    src_ip: Ipv4Addr,
+    dst_ip: Ipv4Addr,
+    src_port: u16,
+    dst_port: u16,
+    payload: &[u8],
+) -> Vec<u8> {
+    let udp_len = 8 + payload.len();
+    let ip_len = 20 + udp_len;
+    let mut frame = vec![0u8; 14 + ip_len];
+
+    // Ethernet II
+    frame[0..6].copy_from_slice(&dst_mac);
+    frame[6..12].copy_from_slice(&src_mac);
+    frame[12..14].copy_from_slice(&0x0800u16.to_be_bytes());
+
+    // IPv4
+    let ip = &mut frame[14..14 + ip_len];
+    ip[0] = 0x45;
+    ip[2..4].copy_from_slice(&(ip_len as u16).to_be_bytes());
+    ip[8] = 64;
+    ip[9] = 17; // UDP
+    ip[12..16].copy_from_slice(&src_ip.octets());
+    ip[16..20].copy_from_slice(&dst_ip.octets());
+    let ip_cksum = internet_checksum(&ip[..20]);
+    ip[10..12].copy_from_slice(&ip_cksum.to_be_bytes());
+
+    // UDP
+    let udp = &mut ip[20..];
+    udp[0..2].copy_from_slice(&src_port.to_be_bytes());
+    udp[2..4].copy_from_slice(&dst_port.to_be_bytes());
+    udp[4..6].copy_from_slice(&(udp_len as u16).to_be_bytes());
+    udp[8..].copy_from_slice(payload);
+
+    // UDP checksum with IPv4 pseudo-header
+    let mut pseudo = Vec::with_capacity(12 + udp_len);
+    pseudo.extend_from_slice(&src_ip.octets());
+    pseudo.extend_from_slice(&dst_ip.octets());
+    pseudo.push(0);
+    pseudo.push(17);
+    pseudo.extend_from_slice(&(udp_len as u16).to_be_bytes());
+    pseudo.extend_from_slice(udp);
+    let mut udp_cksum = internet_checksum(&pseudo);
+    if udp_cksum == 0 {
+        udp_cksum = 0xffff;
+    }
+    udp[6..8].copy_from_slice(&udp_cksum.to_be_bytes());
+
+    frame
 }

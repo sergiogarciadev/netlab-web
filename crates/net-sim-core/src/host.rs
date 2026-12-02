@@ -152,8 +152,10 @@ impl VirtualHost {
         if self.plugins.iter().any(|p| p.id() == plugin.id()) {
             return;
         }
+        let mut raw_tx = Vec::new();
         let mut ctx = PluginContext {
             host_id: &self.id,
+            mac: self.mac,
             now_ms,
             iface: &mut self.iface,
             sockets: &mut self.sockets,
@@ -163,8 +165,12 @@ impl VirtualHost {
             dns_cache: &mut self.dns_cache,
             files: &mut self.files,
             console_logs: &mut self.console_logs,
+            raw_tx_frames: &mut raw_tx,
         };
         plugin.on_mount(&mut ctx);
+        for f in raw_tx {
+            self.device.tx_queue.push_back(f);
+        }
         self.plugins.push(plugin);
     }
 
@@ -172,8 +178,10 @@ impl VirtualHost {
         let mut remaining = Vec::with_capacity(self.plugins.len());
         for mut p in self.plugins.drain(..) {
             if p.id() == plugin_id {
+                let mut raw_tx = Vec::new();
                 let mut ctx = PluginContext {
                     host_id: &self.id,
+                    mac: self.mac,
                     now_ms,
                     iface: &mut self.iface,
                     sockets: &mut self.sockets,
@@ -183,8 +191,12 @@ impl VirtualHost {
                     dns_cache: &mut self.dns_cache,
                     files: &mut self.files,
                     console_logs: &mut self.console_logs,
+                    raw_tx_frames: &mut raw_tx,
                 };
                 p.on_unmount(&mut ctx);
+                for f in raw_tx {
+                    self.device.tx_queue.push_back(f);
+                }
             } else {
                 remaining.push(p);
             }
@@ -202,8 +214,10 @@ impl VirtualHost {
         let mut result = Err(format!("Plugin '{plugin_id}' not installed on host {}", self.id));
         for p in plugins.iter_mut() {
             if p.id() == plugin_id {
+                let mut raw_tx = Vec::new();
                 let mut ctx = PluginContext {
                     host_id: &self.id,
+                    mac: self.mac,
                     now_ms,
                     iface: &mut self.iface,
                     sockets: &mut self.sockets,
@@ -213,8 +227,12 @@ impl VirtualHost {
                     dns_cache: &mut self.dns_cache,
                     files: &mut self.files,
                     console_logs: &mut self.console_logs,
+                    raw_tx_frames: &mut raw_tx,
                 };
                 result = p.handle_command(cmd, &mut ctx);
+                for f in raw_tx {
+                    self.device.tx_queue.push_back(f);
+                }
                 break;
             }
         }
@@ -232,8 +250,10 @@ impl VirtualHost {
         if !self.plugins.is_empty() {
             let mut plugins = std::mem::take(&mut self.plugins);
             for p in plugins.iter_mut() {
+                let mut raw_tx = Vec::new();
                 let mut ctx = PluginContext {
                     host_id: &self.id,
+                    mac: self.mac,
                     now_ms,
                     iface: &mut self.iface,
                     sockets: &mut self.sockets,
@@ -243,8 +263,12 @@ impl VirtualHost {
                     dns_cache: &mut self.dns_cache,
                     files: &mut self.files,
                     console_logs: &mut self.console_logs,
+                    raw_tx_frames: &mut raw_tx,
                 };
                 p.poll(&mut ctx);
+                for f in raw_tx {
+                    self.device.tx_queue.push_back(f);
+                }
             }
             self.plugins = plugins;
         }
