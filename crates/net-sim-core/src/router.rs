@@ -20,6 +20,8 @@ pub struct RouterInterface {
     pub arp_cache: BTreeMap<Ipv4Addr, ArpEntry>,
     #[serde(skip)]
     pub pending_packets: BTreeMap<Ipv4Addr, Vec<Vec<u8>>>,
+    #[serde(skip)]
+    pub last_arp_sent_ms: BTreeMap<Ipv4Addr, u64>,
 }
 
 impl RouterInterface {
@@ -31,6 +33,7 @@ impl RouterInterface {
             prefix_len: 24,
             arp_cache: BTreeMap::new(),
             pending_packets: BTreeMap::new(),
+            last_arp_sent_ms: BTreeMap::new(),
         }
     }
 
@@ -221,6 +224,7 @@ impl VirtualRouter {
 
         // Flush any pending packets waiting for `spa` on `in_iface_id`
         if let Some(iface) = self.interfaces.get_mut(in_iface_id) {
+            iface.last_arp_sent_ms.remove(&spa);
             if let Some(queued) = iface.pending_packets.remove(&spa) {
                 for ip_pkt in queued {
                     let frame = wrap_ethernet(sha, iface.mac, 0x0800, &ip_pkt);
@@ -336,16 +340,19 @@ impl VirtualRouter {
             }
         }
 
-        // Queue packet and emit ARP request
-        let should_send_arp = !out_iface.pending_packets.contains_key(&target_ip);
-        out_iface
-            .pending_packets
-            .entry(target_ip)
-            .or_default()
-            .push(ip_pkt);
+        // Queue packet and emit/retry ARP request if needed (retry every 500ms on lossy links)
+        let should_send_arp = match out_iface.last_arp_sent_ms.get(&target_ip) {
+            Some(&last) => now_ms.saturating_sub(last) >= 500,
+            None => true,
+        };
+        let queue = out_iface.pending_packets.entry(target_ip).or_default();
+        if queue.len() < 16 {
+            queue.push(ip_pkt);
+        }
 
         if should_send_arp {
             if let Some(src_ip) = out_iface.ip {
+                out_iface.last_arp_sent_ms.insert(target_ip, now_ms);
                 let arp_req =
                     build_arp_packet(1, out_iface.mac, src_ip, [0x00; 6], target_ip);
                 let frame = wrap_ethernet([0xff; 6], out_iface.mac, 0x0806, &arp_req);

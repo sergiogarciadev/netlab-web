@@ -283,3 +283,87 @@ fn step_hop_advances_one_wire_at_a_time() {
     assert_eq!(ev2[0].cable_id, "c2");
     assert_eq!(ev2[0].protocol, "ARP");
 }
+
+#[test]
+fn router_retries_arp_on_lossy_link() {
+    let mut world = NetworkWorld::new();
+    world.add_host("h1", "Workstation");
+    world.add_host("h2", "Server");
+    world.add_router("r1", "WAN Router");
+    world.add_switch("sw1", "DC Switch");
+
+    world
+        .configure_host_ip(
+            "h1",
+            Some(Ipv4Addr::new(10, 10, 1, 10)),
+            24,
+            Some(Ipv4Addr::new(10, 10, 1, 1)),
+        )
+        .unwrap();
+    world
+        .configure_host_ip(
+            "h2",
+            Some(Ipv4Addr::new(10, 10, 2, 10)),
+            24,
+            Some(Ipv4Addr::new(10, 10, 2, 1)),
+        )
+        .unwrap();
+
+    world
+        .connect("c1", Endpoint::new("h1", "eth0"), Endpoint::new("r1", "eth0"))
+        .unwrap();
+    world
+        .connect("c2", Endpoint::new("r1", "eth1"), Endpoint::new("sw1", "p1"))
+        .unwrap();
+    world
+        .connect("c3", Endpoint::new("sw1", "p2"), Endpoint::new("h2", "eth0"))
+        .unwrap();
+
+    world
+        .configure_router_interface("r1", "eth0", Some(Ipv4Addr::new(10, 10, 1, 1)), 24)
+        .unwrap();
+    world
+        .configure_router_interface("r1", "eth1", Some(Ipv4Addr::new(10, 10, 2, 1)), 24)
+        .unwrap();
+
+    // Start with 100% loss on c2 so initial ARP request is guaranteed to drop
+    world
+        .update_cable_config(
+            "c2",
+            CableConfig {
+                latency_ms: 60,
+                jitter_ms: 0,
+                loss_percent: 100.0,
+                up: true,
+            },
+        )
+        .unwrap();
+    world
+        .send_ping("h1", Ipv4Addr::new(10, 10, 2, 10), 0x1234, 1)
+        .unwrap();
+    world.step(200);
+    assert_eq!(world.hosts.get("h1").unwrap().ping_replies.len(), 0);
+
+    // Recover c2 and send another ping after 600ms -> router must retry ARP and deliver!
+    world
+        .update_cable_config(
+            "c2",
+            CableConfig {
+                latency_ms: 60,
+                jitter_ms: 0,
+                loss_percent: 0.0,
+                up: true,
+            },
+        )
+        .unwrap();
+    world.step(600);
+    world
+        .send_ping("h1", Ipv4Addr::new(10, 10, 2, 10), 0x1234, 2)
+        .unwrap();
+    world.step(400);
+
+    assert!(
+        !world.hosts.get("h1").unwrap().ping_replies.is_empty(),
+        "Expected router to retry ARP and deliver ping replies"
+    );
+}
